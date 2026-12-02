@@ -140,22 +140,46 @@ async function loadNews(showSpinner) {
   countdown = 60;
   const q = encodeURIComponent(QUERIES[currentCat]);
   const rssUrl = `https://news.google.com/rss/search?q=${q}&hl=mr&gl=IN&ceid=IN:mr`;
-  const proxyUrl = `https://api.allorigins.win/get?url=${encodeURIComponent(rssUrl)}&t=${Date.now()}`;
-
   try {
-    const res = await fetch(proxyUrl);
-    const data = await res.json();
-    const parser = new DOMParser();
-    const xml = parser.parseFromString(data.contents, 'text/xml');
-    const nodes = Array.from(xml.querySelectorAll('item')).slice(0, 35);
+    let parsed = [];
+    try {
+      const r2j = await fetch(`https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(rssUrl)}`);
+      const jData = await r2j.json();
+      if (jData && jData.items && jData.items.length > 0) {
+        parsed = jData.items.slice(0, 35).map(it => ({
+          title: it.title || '',
+          link: it.link || '',
+          pubDate: it.pubDate || '',
+          source: it.author || 'मराठी मार्केट'
+        }));
+      }
+    } catch (e1) {}
 
-    const parsed = nodes.map(n => ({
-      title: n.querySelector('title')?.textContent || '',
-      link: n.querySelector('link')?.textContent || '',
-      pubDate: n.querySelector('pubDate')?.textContent || '',
-      source: n.querySelector('source')?.textContent || ''
-    })).sort((a, b) => new Date(b.pubDate) - new Date(a.pubDate));
-
+    if (parsed.length === 0) {
+      const proxies = [
+        `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(rssUrl)}`,
+        `https://api.allorigins.win/raw?url=${encodeURIComponent(rssUrl)}&t=${Date.now()}`
+      ];
+      for (const pUrl of proxies) {
+        try {
+          const res = await fetch(pUrl);
+          const text = await res.text();
+          const xml = new DOMParser().parseFromString(text, 'text/xml');
+          const nodes = Array.from(xml.querySelectorAll('item')).slice(0, 35);
+          if (nodes.length > 0) {
+            parsed = nodes.map(n => ({
+              title: n.querySelector('title')?.textContent || '',
+              link: n.querySelector('link')?.textContent || '',
+              pubDate: n.querySelector('pubDate')?.textContent || '',
+              source: n.querySelector('source')?.textContent || 'मराठी मार्केट'
+            }));
+            break;
+          }
+        } catch (e2) {}
+      }
+    }
+    if (parsed.length === 0) throw new Error('No feed');
+    parsed.sort((a, b) => new Date(b.pubDate) - new Date(a.pubDate));
     localStorage.setItem('aura_news_' + currentCat, JSON.stringify(parsed));
     renderItems(parsed);
     const nowTime = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
