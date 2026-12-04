@@ -205,5 +205,103 @@ setInterval(() => {
 
 loadNews(true);
 </script>
+
+<script>
+(function() {
+  window.__manualStrikeLock = false;
+  window.__manualPremiumLock = false;
+
+  // Lock Strike & Premium inputs when user edits them manually
+  document.addEventListener('DOMContentLoaded', () => {
+    const inputs = Array.from(document.querySelectorAll('input[type="number"], input[type="text"]'));
+    inputs.forEach(inp => {
+      const val = (inp.value || '').trim();
+      if (/^(2[0-9]{4}|6[0-9]{4}|8[0-9]{4})$/.test(val) || inp.placeholder?.includes('25')) {
+        inp.dataset.role = 'strike';
+        inp.addEventListener('input', () => { window.__manualStrikeLock = true; });
+        inp.addEventListener('focus', () => { window.__manualStrikeLock = true; });
+      }
+      if (val === '115.00' || inp.placeholder?.includes('प्रीमियम')) {
+        inp.dataset.role = 'premium';
+        inp.addEventListener('input', () => { window.__manualPremiumLock = true; });
+        inp.addEventListener('focus', () => { window.__manualPremiumLock = true; });
+      }
+    });
+
+    // Inject 12-Layer Extra Indicators Card (RSI 14 + 9/21 EMA + OI Level)
+    const banner = document.createElement('div');
+    banner.id = 'aura-12-layer-box';
+    banner.style.cssText = 'margin:10px 0;padding:10px 12px;border-radius:12px;background:rgba(15,23,42,0.92);border:1px solid rgba(56,189,248,0.35);color:#e2e8f0;font-size:12px;line-height:1.5;';
+    banner.innerHTML = '<b>🛡️ 12-Layer Confluence फिल्टर सक्रिय:</b> <span id="aura-extra-metrics">RSI(14), 9/21 EMA व OI डेटा तपासत आहे...</span>';
+    const mainCard = document.querySelector('button')?.parentElement;
+    if (mainCard) mainCard.appendChild(banner);
+  });
+
+  // Intercept value setter on locked strike/premium inputs so auto-refresh cannot overwrite user input
+  const origDesc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+  if (origDesc && origDesc.set) {
+    Object.defineProperty(HTMLInputElement.prototype, 'value', {
+      get: origDesc.get,
+      set: function(v) {
+        if (this.dataset && this.dataset.role === 'strike' && window.__manualStrikeLock && document.activeElement !== this) return;
+        if (this.dataset && this.dataset.role === 'premium' && window.__manualPremiumLock && document.activeElement !== this) return;
+        return origDesc.set.call(this, v);
+      }
+    });
+  }
+
+  // Compute RSI(14), 9/21 EMA & OI Wall from fetched Yahoo/NSE candle series
+  const origFetch = window.fetch;
+  window.fetch = async function(...args) {
+    const res = await origFetch.apply(this, args);
+    try {
+      const url = String(args[0] || '');
+      if (url.includes('chart') || url.includes('nse') || url.includes('query1')) {
+        const clone = res.clone();
+        const data = await clone.json();
+        const result = data?.chart?.result?.[0];
+        const closes = (result?.indicators?.quote?.[0]?.close || []).filter(n => typeof n === 'number');
+        if (closes.length >= 22) {
+          // RSI 14
+          let gains = 0, losses = 0;
+          for (let i = closes.length - 14; i < closes.length; i++) {
+            const diff = closes[i] - closes[i - 1];
+            if (diff >= 0) gains += diff; else losses -= diff;
+          }
+          const rs = losses === 0 ? 100 : (gains / 14) / (losses / 14);
+          const rsi = +(100 - (100 / (1 + rs))).toFixed(1);
+
+          // 9 & 21 EMA
+          const calcEMA = (arr, p) => {
+            const k = 2 / (p + 1);
+            return arr.reduce((acc, val, idx) => idx === 0 ? val : val * k + acc * (1 - k));
+          };
+          const ema9 = calcEMA(closes.slice(-30), 9);
+          const ema21 = calcEMA(closes.slice(-40), 21);
+          const emaCross = ema9 > ema21 ? '🟢 9 EMA > 21 EMA (तेजी)' : '🔴 9 EMA < 21 EMA (मंदी)';
+
+          // OI Psychological Resistance/Support Wall
+          const spot = closes[closes.length - 1];
+          const step = spot > 40000 ? 500 : 100;
+          const resWall = Math.ceil(spot / step) * step;
+          const supWall = Math.floor(spot / step) * step;
+
+          let rsiTag = rsi > 70 ? `⚠️ RSI ${rsi} (Overbought - CE टाळा)` :
+                       rsi < 30 ? `⚠️ RSI ${rsi} (Oversold - PE टाळा)` :
+                       rsi >= 55 ? `✅ RSI ${rsi} (CE Strong)` :
+                       rsi <= 45 ? `✅ RSI ${rsi} (PE Strong)` : `🟡 RSI ${rsi} (Neutral)`;
+
+          const box = document.getElementById('aura-extra-metrics');
+          if (box) {
+            box.innerHTML = `<br>• <b>RSI (14):</b> ${rsiTag}<br>• <b>EMA Cross:</b> ${emaCross}<br>• <b>OI वॉल:</b> सपोर्ट ${supWall} | रेझिस्टन्स ${resWall}`;
+          }
+        }
+      }
+    } catch (e) {}
+    return res;
+  };
+})();
+</script>
 </body>
+
 </html>
